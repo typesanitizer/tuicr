@@ -11,6 +11,7 @@ use crate::model::{
 use crate::persistence::load_latest_session_for_context;
 use crate::syntax::SyntaxHighlighter;
 use crate::theme::Theme;
+use crate::ui::comment_panel;
 use crate::update::UpdateInfo;
 use crate::vcs::git::calculate_gap;
 use crate::vcs::{CommitInfo, VcsBackend, VcsInfo, detect_vcs};
@@ -182,6 +183,7 @@ pub struct App {
     pub quit_warned: bool,
     pub message: Option<Message>,
     pub pending_confirm: Option<ConfirmAction>,
+    /// True when terminal supports enhanced keyboard reporting (used for hints like Shift+Enter).
     pub supports_keyboard_enhancement: bool,
     pub show_file_list: bool,
     pub file_list_area: Option<ratatui::layout::Rect>,
@@ -1382,7 +1384,7 @@ impl App {
 
         if let Some(review) = self.session.files.get(path) {
             for comment in &review.file_comments {
-                comment_lines += Self::comment_display_lines(comment);
+                comment_lines += self.comment_display_lines(comment);
             }
         }
 
@@ -1432,7 +1434,7 @@ impl App {
                                 {
                                     for comment in comments {
                                         if comment.side == Some(LineSide::Old) {
-                                            comment_lines += Self::comment_display_lines(comment);
+                                            comment_lines += self.comment_display_lines(comment);
                                         }
                                     }
                                 }
@@ -1442,7 +1444,7 @@ impl App {
                                 {
                                     for comment in comments {
                                         if comment.side != Some(LineSide::Old) {
-                                            comment_lines += Self::comment_display_lines(comment);
+                                            comment_lines += self.comment_display_lines(comment);
                                         }
                                     }
                                 }
@@ -1469,7 +1471,7 @@ impl App {
                                         for comment in comments {
                                             if comment.side != Some(LineSide::Old) {
                                                 comment_lines +=
-                                                    Self::comment_display_lines(comment);
+                                                    self.comment_display_lines(comment);
                                             }
                                         }
                                     }
@@ -1508,7 +1510,7 @@ impl App {
                                                 for comment in comments {
                                                     if comment.side == Some(LineSide::Old) {
                                                         comment_lines +=
-                                                            Self::comment_display_lines(comment);
+                                                            self.comment_display_lines(comment);
                                                     }
                                                 }
                                             }
@@ -1521,7 +1523,7 @@ impl App {
                                                 for comment in comments {
                                                     if comment.side != Some(LineSide::Old) {
                                                         comment_lines +=
-                                                            Self::comment_display_lines(comment);
+                                                            self.comment_display_lines(comment);
                                                     }
                                                 }
                                             }
@@ -1541,7 +1543,7 @@ impl App {
                                         for comment in comments {
                                             if comment.side != Some(LineSide::Old) {
                                                 comment_lines +=
-                                                    Self::comment_display_lines(comment);
+                                                    self.comment_display_lines(comment);
                                             }
                                         }
                                     }
@@ -1603,10 +1605,49 @@ impl App {
         }
     }
 
-    /// Calculate the number of display lines a comment takes (header + content + footer)
-    fn comment_display_lines(comment: &Comment) -> usize {
-        let content_lines = comment.content.split('\n').count();
-        2 + content_lines // header + content lines + footer
+    /// Set diff viewport width and rebuild width-dependent line annotations if it changed.
+    pub fn set_diff_viewport_width(&mut self, width: usize) {
+        if self.diff_state.viewport_width == width {
+            return;
+        }
+
+        self.diff_state.viewport_width = width;
+        self.rebuild_annotations();
+
+        let total = self.total_lines();
+        if total == 0 {
+            self.diff_state.cursor_line = 0;
+            self.diff_state.scroll_offset = 0;
+            self.diff_state.current_file_idx = 0;
+            return;
+        }
+
+        let max_line = total.saturating_sub(1);
+        if self.diff_state.cursor_line > max_line {
+            self.diff_state.cursor_line = max_line;
+        }
+
+        let max_scroll = self.max_scroll_offset();
+        if self.diff_state.scroll_offset > max_scroll {
+            self.diff_state.scroll_offset = max_scroll;
+        }
+
+        self.update_current_file_from_cursor();
+    }
+
+    fn comment_box_width_for_layout(&self) -> usize {
+        const DEFAULT_COMMENT_BOX_WIDTH: usize = 80;
+
+        if self.diff_state.viewport_width > 1 {
+            self.diff_state.viewport_width - 1 // account for cursor indicator column
+        } else {
+            DEFAULT_COMMENT_BOX_WIDTH
+        }
+    }
+
+    /// Calculate the number of display lines a comment takes at the current viewport width.
+    fn comment_display_lines(&self, comment: &Comment) -> usize {
+        comment_panel::display_line_count(&comment.content, self.comment_box_width_for_layout())
     }
 
     /// Returns the source line number and side at the current cursor position, if on a diff line
@@ -2776,6 +2817,7 @@ impl App {
     /// - Diff view mode changes
     pub fn rebuild_annotations(&mut self) {
         self.line_annotations.clear();
+        let comment_box_width = self.comment_box_width_for_layout();
 
         for (file_idx, file) in self.diff_files.iter().enumerate() {
             let path = file.display_path();
@@ -2792,7 +2834,7 @@ impl App {
             // File comments
             if let Some(review) = self.session.files.get(path) {
                 for (comment_idx, comment) in review.file_comments.iter().enumerate() {
-                    let comment_lines = Self::comment_display_lines(comment);
+                    let comment_lines = self.comment_display_lines(comment);
                     for _ in 0..comment_lines {
                         self.line_annotations.push(AnnotatedLine::FileComment {
                             file_idx,
@@ -2861,6 +2903,7 @@ impl App {
                                 hunk_idx,
                                 &hunk.lines,
                                 &line_comments,
+                                comment_box_width,
                             );
                         }
                         DiffViewMode::SideBySide => {
@@ -2870,6 +2913,7 @@ impl App {
                                 hunk_idx,
                                 &hunk.lines,
                                 &line_comments,
+                                comment_box_width,
                             );
                         }
                     }
@@ -2887,6 +2931,7 @@ impl App {
         line_no: Option<u32>,
         line_comments: &std::collections::HashMap<u32, Vec<crate::model::Comment>>,
         side: LineSide,
+        comment_box_width: usize,
     ) {
         let Some(ln) = line_no else {
             return;
@@ -2904,7 +2949,8 @@ impl App {
                 continue;
             }
 
-            let comment_lines = Self::comment_display_lines(comment);
+            let comment_lines =
+                comment_panel::display_line_count(&comment.content, comment_box_width);
             for _ in 0..comment_lines {
                 annotations.push(AnnotatedLine::LineComment {
                     file_idx,
@@ -2923,6 +2969,7 @@ impl App {
         hunk_idx: usize,
         lines: &[crate::model::DiffLine],
         line_comments: &std::collections::HashMap<u32, Vec<crate::model::Comment>>,
+        comment_box_width: usize,
     ) {
         for (line_idx, diff_line) in lines.iter().enumerate() {
             annotations.push(AnnotatedLine::DiffLine {
@@ -2941,6 +2988,7 @@ impl App {
                     Some(old_ln),
                     line_comments,
                     LineSide::Old,
+                    comment_box_width,
                 );
             }
 
@@ -2952,6 +3000,7 @@ impl App {
                     Some(new_ln),
                     line_comments,
                     LineSide::New,
+                    comment_box_width,
                 );
             }
         }
@@ -2964,6 +3013,7 @@ impl App {
         hunk_idx: usize,
         lines: &[crate::model::DiffLine],
         line_comments: &std::collections::HashMap<u32, Vec<crate::model::Comment>>,
+        comment_box_width: usize,
     ) {
         let mut i = 0;
         while i < lines.len() {
@@ -2986,6 +3036,7 @@ impl App {
                         diff_line.new_lineno,
                         line_comments,
                         LineSide::New,
+                        comment_box_width,
                     );
 
                     i += 1
@@ -3040,6 +3091,7 @@ impl App {
                             old_lineno,
                             line_comments,
                             LineSide::Old,
+                            comment_box_width,
                         );
                         Self::push_comments(
                             annotations,
@@ -3047,6 +3099,7 @@ impl App {
                             new_lineno,
                             line_comments,
                             LineSide::New,
+                            comment_box_width,
                         );
                     }
 
@@ -3068,6 +3121,7 @@ impl App {
                         diff_line.new_lineno,
                         line_comments,
                         LineSide::New,
+                        comment_box_width,
                     );
 
                     i += 1;

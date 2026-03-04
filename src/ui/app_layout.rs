@@ -10,6 +10,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, DiffViewMode, FileTreeItem, FocusedPanel, GapId, InputMode};
 use crate::model::{LineOrigin, LineRange, LineSide};
 use crate::theme::Theme;
+use crate::ui::comment_panel::{CommentInputMode, CommentInputRenderConfig};
 use crate::ui::{comment_panel, help_popup, status_bar, styles};
 use crate::vcs::git::calculate_gap;
 
@@ -564,8 +565,10 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    // Update viewport height for scroll calculations
+    // Update viewport metrics for scroll calculations
     app.diff_state.viewport_height = inner.height as usize;
+    app.set_diff_viewport_width(inner.width as usize);
+    let comment_max_width = app.diff_state.viewport_width.saturating_sub(1);
 
     // Build all diff lines for infinite scroll
     // Track line index to mark the current line (cursor position)
@@ -625,9 +628,12 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                         app.comment_type,
                         &app.comment_buffer,
                         app.comment_cursor,
-                        None,
-                        true,
-                        app.supports_keyboard_enhancement,
+                        CommentInputRenderConfig {
+                            line_range: None,
+                            mode: CommentInputMode::Edit,
+                            supports_keyboard_enhancement: app.supports_keyboard_enhancement,
+                            max_width: comment_max_width,
+                        },
                     );
                     // Track cursor position: logical line = current line_idx + cursor offset within input
                     comment_cursor_logical_line = Some(line_idx + cursor_info.line_offset);
@@ -652,6 +658,7 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                         comment.comment_type,
                         &comment.content,
                         None,
+                        comment_max_width,
                     );
                     for mut comment_line in comment_lines {
                         let indicator = cursor_indicator(line_idx, current_line_idx);
@@ -676,9 +683,12 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                 app.comment_type,
                 &app.comment_buffer,
                 app.comment_cursor,
-                None,
-                false,
-                app.supports_keyboard_enhancement,
+                CommentInputRenderConfig {
+                    line_range: None,
+                    mode: CommentInputMode::Add,
+                    supports_keyboard_enhancement: app.supports_keyboard_enhancement,
+                    max_width: comment_max_width,
+                },
             );
             // Track cursor position
             comment_cursor_logical_line = Some(line_idx + cursor_info.line_offset);
@@ -931,9 +941,13 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                                                 app.comment_type,
                                                 &app.comment_buffer,
                                                 app.comment_cursor,
-                                                line_range,
-                                                true,
-                                                app.supports_keyboard_enhancement,
+                                                CommentInputRenderConfig {
+                                                    line_range,
+                                                    mode: CommentInputMode::Edit,
+                                                    supports_keyboard_enhancement: app
+                                                        .supports_keyboard_enhancement,
+                                                    max_width: comment_max_width,
+                                                },
                                             );
                                         comment_cursor_logical_line =
                                             Some(line_idx + cursor_info.line_offset);
@@ -963,6 +977,7 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                                             comment.comment_type,
                                             &comment.content,
                                             line_range,
+                                            comment_max_width,
                                         );
                                         for mut comment_line in comment_lines {
                                             let is_current = line_idx == current_line_idx;
@@ -996,9 +1011,13 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                                     app.comment_type,
                                     &app.comment_buffer,
                                     app.comment_cursor,
-                                    line_range,
-                                    false,
-                                    app.supports_keyboard_enhancement,
+                                    CommentInputRenderConfig {
+                                        line_range,
+                                        mode: CommentInputMode::Add,
+                                        supports_keyboard_enhancement: app
+                                            .supports_keyboard_enhancement,
+                                        max_width: comment_max_width,
+                                    },
                                 );
                             comment_cursor_logical_line = Some(line_idx + cursor_info.line_offset);
                             comment_cursor_column = 1 + cursor_info.column;
@@ -1044,9 +1063,13 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                                                 app.comment_type,
                                                 &app.comment_buffer,
                                                 app.comment_cursor,
-                                                line_range,
-                                                true,
-                                                app.supports_keyboard_enhancement,
+                                                CommentInputRenderConfig {
+                                                    line_range,
+                                                    mode: CommentInputMode::Edit,
+                                                    supports_keyboard_enhancement: app
+                                                        .supports_keyboard_enhancement,
+                                                    max_width: comment_max_width,
+                                                },
                                             );
                                         comment_cursor_logical_line =
                                             Some(line_idx + cursor_info.line_offset);
@@ -1076,6 +1099,7 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                                             comment.comment_type,
                                             &comment.content,
                                             line_range,
+                                            comment_max_width,
                                         );
                                         for mut comment_line in comment_lines {
                                             let indicator =
@@ -1109,9 +1133,13 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                                     app.comment_type,
                                     &app.comment_buffer,
                                     app.comment_cursor,
-                                    line_range,
-                                    false,
-                                    app.supports_keyboard_enhancement,
+                                    CommentInputRenderConfig {
+                                        line_range,
+                                        mode: CommentInputMode::Add,
+                                        supports_keyboard_enhancement: app
+                                            .supports_keyboard_enhancement,
+                                        max_width: comment_max_width,
+                                    },
                                 );
                             comment_cursor_logical_line = Some(line_idx + cursor_info.line_offset);
                             comment_cursor_column = 1 + cursor_info.column;
@@ -1162,7 +1190,6 @@ fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let max_content_width = line_widths.iter().copied().max().unwrap_or(0);
 
-    app.diff_state.viewport_width = inner.width as usize;
     app.diff_state.max_content_width = max_content_width;
 
     // Calculate how many logical lines actually fit in the viewport when wrapped
@@ -1287,6 +1314,7 @@ struct SideBySideContext<'a> {
     comment_line_range: Option<LineRange>,
     editing_comment_id: Option<&'a str>,
     supports_keyboard_enhancement: bool,
+    comment_max_width: usize,
 }
 
 /// Get cursor indicator (single character for inline content)
@@ -1319,8 +1347,10 @@ fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    // Update viewport height for scroll calculations
+    // Update viewport metrics for scroll calculations
     app.diff_state.viewport_height = inner.height as usize;
+    app.set_diff_viewport_width(inner.width as usize);
+    let comment_max_width = app.diff_state.viewport_width.saturating_sub(1);
 
     // Calculate column widths (split the area in half)
     // Layout: indicator(1) + linenum(4) + space(1) + prefix(1) + content + " │ "(3) + linenum(4) + space(1) + prefix(1) + content
@@ -1343,6 +1373,7 @@ fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: Rect) {
         comment_line_range: app.comment_line_range.map(|(r, _)| r),
         editing_comment_id: app.editing_comment_id.as_deref(),
         supports_keyboard_enhancement: app.supports_keyboard_enhancement,
+        comment_max_width,
     };
 
     // Build all diff lines for side-by-side view
@@ -1399,9 +1430,12 @@ fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                         app.comment_type,
                         &app.comment_buffer,
                         app.comment_cursor,
-                        None,
-                        true,
-                        app.supports_keyboard_enhancement,
+                        CommentInputRenderConfig {
+                            line_range: None,
+                            mode: CommentInputMode::Edit,
+                            supports_keyboard_enhancement: app.supports_keyboard_enhancement,
+                            max_width: comment_max_width,
+                        },
                     );
                     comment_cursor_logical_line = Some(line_idx + cursor_info.line_offset);
                     comment_cursor_column = 1 + cursor_info.column;
@@ -1424,6 +1458,7 @@ fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                         comment.comment_type,
                         &comment.content,
                         None,
+                        comment_max_width,
                     );
                     for mut comment_line in comment_lines {
                         let indicator = cursor_indicator(line_idx, ctx.current_line_idx);
@@ -1448,9 +1483,12 @@ fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: Rect) {
                 app.comment_type,
                 &app.comment_buffer,
                 app.comment_cursor,
-                None,
-                false,
-                app.supports_keyboard_enhancement,
+                CommentInputRenderConfig {
+                    line_range: None,
+                    mode: CommentInputMode::Add,
+                    supports_keyboard_enhancement: app.supports_keyboard_enhancement,
+                    max_width: comment_max_width,
+                },
             );
             comment_cursor_logical_line = Some(line_idx + cursor_info.line_offset);
             comment_cursor_column = 1 + cursor_info.column;
@@ -1623,7 +1661,6 @@ fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let max_content_width = line_widths.iter().copied().max().unwrap_or(0);
 
-    app.diff_state.viewport_width = inner.width as usize;
     app.diff_state.max_content_width = max_content_width;
 
     // Calculate how many logical lines actually fit in the viewport when wrapped
@@ -2092,9 +2129,12 @@ fn add_comments_to_line(
                         ctx.comment_type,
                         ctx.comment_buffer,
                         ctx.comment_cursor,
-                        line_range,
-                        true,
-                        ctx.supports_keyboard_enhancement,
+                        CommentInputRenderConfig {
+                            line_range,
+                            mode: CommentInputMode::Edit,
+                            supports_keyboard_enhancement: ctx.supports_keyboard_enhancement,
+                            max_width: ctx.comment_max_width,
+                        },
                     );
                     cursor_info_out =
                         Some((line_idx + cursor_info.line_offset, 1 + cursor_info.column));
@@ -2120,6 +2160,7 @@ fn add_comments_to_line(
                         comment.comment_type,
                         &comment.content,
                         line_range,
+                        ctx.comment_max_width,
                     );
                     for mut comment_line in comment_lines {
                         let indicator = cursor_indicator(line_idx, ctx.current_line_idx);
@@ -2148,9 +2189,12 @@ fn add_comments_to_line(
             ctx.comment_type,
             ctx.comment_buffer,
             ctx.comment_cursor,
-            line_range,
-            false,
-            ctx.supports_keyboard_enhancement,
+            CommentInputRenderConfig {
+                line_range,
+                mode: CommentInputMode::Add,
+                supports_keyboard_enhancement: ctx.supports_keyboard_enhancement,
+                max_width: ctx.comment_max_width,
+            },
         );
         cursor_info_out = Some((line_idx + cursor_info.line_offset, 1 + cursor_info.column));
 
