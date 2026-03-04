@@ -239,9 +239,52 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
 mod tests {
     use super::*;
     use crate::theme::Theme;
+    use insta::assert_snapshot;
+    use ratatui::{
+        buffer::Buffer,
+        layout::Rect,
+        widgets::{Paragraph, Widget, Wrap},
+    };
 
     fn test_theme() -> Theme {
         Theme::default()
+    }
+
+    fn render_rows(lines: Vec<Line<'static>>, width: u16, height: u16, wrap: bool) -> Vec<String> {
+        let area = Rect::new(0, 0, width, height);
+        let mut buffer = Buffer::empty(area);
+
+        let mut paragraph = Paragraph::new(lines);
+        if wrap {
+            paragraph = paragraph.wrap(Wrap { trim: false });
+        }
+        paragraph.render(area, &mut buffer);
+
+        (0..height)
+            .map(|y| {
+                (0..width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    fn render_snapshot_text(
+        lines: Vec<Line<'static>>,
+        width: u16,
+        height: u16,
+        wrap: bool,
+    ) -> String {
+        let mut rows = render_rows(lines, width, height, wrap)
+            .into_iter()
+            .map(|row| row.trim_end().to_string())
+            .collect::<Vec<_>>();
+
+        while rows.last().is_some_and(|row| row.is_empty()) {
+            rows.pop();
+        }
+
+        rows.join("\n")
     }
 
     #[test]
@@ -375,5 +418,50 @@ mod tests {
         assert_eq!(cursor_info.line_offset, 1);
         // "a" = 1 display width, "좋" = 2 display width, total = 3
         assert_eq!(cursor_info.column, 7 + 3);
+    }
+
+    #[test]
+    fn should_match_snapshot_for_long_comment_box_at_width_50() {
+        let theme = test_theme();
+        let long_comment = "0123456789".repeat(8);
+        let lines = format_comment_lines(
+            &theme,
+            CommentType::Note,
+            &long_comment,
+            Some(LineRange::single(17)),
+        );
+
+        let rendered = render_snapshot_text(lines, 50, 12, true);
+        assert_snapshot!("comment_box_long_comment_width_50", rendered);
+    }
+
+    #[test]
+    fn should_match_snapshot_for_long_comment_box_at_width_24() {
+        let theme = test_theme();
+        let long_comment = "0123456789".repeat(8);
+        let lines = format_comment_lines(
+            &theme,
+            CommentType::Note,
+            &long_comment,
+            Some(LineRange::single(17)),
+        );
+
+        let rendered = render_snapshot_text(lines, 24, 20, true);
+        assert_snapshot!("comment_box_long_comment_width_24", rendered);
+    }
+
+    #[test]
+    fn should_match_snapshot_for_long_comment_box_at_width_18() {
+        let theme = test_theme();
+        let long_comment = "0123456789".repeat(8);
+        let lines = format_comment_lines(
+            &theme,
+            CommentType::Note,
+            &long_comment,
+            Some(LineRange::single(17)),
+        );
+
+        let rendered = render_snapshot_text(lines, 18, 28, true);
+        assert_snapshot!("comment_box_long_comment_width_18", rendered);
     }
 }
